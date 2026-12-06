@@ -16,7 +16,7 @@ The standard `eselect repository` module manages `/etc/portage/repos.conf`; Romy
 
 ## Custom provider packages
 
-- `sci-ml/romy-ggml` is the Romy-maintained GGML provider. Its upstream project, checkout, source URLs, distfiles, and patch filenames remain named `ggml`. The `9999` live ebuild is intentionally retained as the current upstream checkout.
+- `sci-ml/romy-ggml` is the Romy-maintained GGML provider. Its upstream project, checkout, source URLs, distfiles, patch filenames, and installed `libggml*` naming remain `ggml`. The `9999` live ebuild is intentionally retained as the current upstream checkout.
 - `sci-ml/romy-ollama` is the Romy-maintained Ollama provider. Its upstream project, source URLs, distfiles, executable (`/usr/bin/ollama`), init/systemd service names, and runtime identity remain `ollama`.
 - `virtual/ggml` maps GGML provider choices to their ABI subslots and forwards backend/CPU USE flags. `virtual/ollama` expresses the interchangeable Ollama package providers. Romy consumers should depend on these virtual contracts where provider substitution is intended.
 
@@ -24,6 +24,9 @@ The custom provider packages block installation alongside their upstream package
 
 ## Other packages
 
-`app-portage/setpkg` is an original utility in this overlay, not an upstream package. Its current implementation is retained unchanged for now; redesign work is separate. Other package trees are imported from the Allen overlay as provided.
+- `app-portage/setpkg` is an original utility, not an upstream repackage. Keep its package name and current implementation intact during this import. Error correction or a possible Rust/C rewrite is separate future work.
+- `dev-python/pyvista`, `dev-python/pyvista-validation`, and `dev-python/scooby` are preserved as optional/legacy packages because earlier work used them. They are not dependencies of the Ollama/GGML provider stack and are not currently declared as Romy-manager dependencies.
+
+Old Portage cache entries for retired DreamzInColor and Romy-AI experiments are not package source and are excluded. Those experiments, along with Frag-AI, are not current Romy products.
 
 Romy application source and its in-tree documentation live in [romy](https://github.com/romy-prime/romy). Online project documentation and durable recall live in [romy-docs](https://github.com/romy-prime/romy-docs).
