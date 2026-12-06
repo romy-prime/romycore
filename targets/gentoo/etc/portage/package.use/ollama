@@ -1,0 +1,3 @@
+sci-ml/ollama cuda -rocm
+sci-ml/ggml cuda -rocm -opencl -vulkan
+

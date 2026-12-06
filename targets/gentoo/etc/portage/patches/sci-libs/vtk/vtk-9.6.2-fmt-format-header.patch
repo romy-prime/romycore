@@ -1,0 +1,9 @@
+--- a/ThirdParty/ioss/vtkioss/exodus/Ioex_Internals.C
++++ b/ThirdParty/ioss/vtkioss/exodus/Ioex_Internals.C
+@@ -16,6 +16,7 @@
+ 
+ #include "vtk_fmt.h"
+ #include VTK_FMT(fmt/core.h)
++#include VTK_FMT(fmt/format.h)
+ 
+ #include "Ioss_ElementTopology.h"

@@ -1,0 +1,5 @@
+media-libs/freetype brotli
+sci-physics/bullet double-precision
+media-video/ffmpeg vpx theora xvid lame
+sci-libs/fftw threads
+media-libs/opensubdiv tbb

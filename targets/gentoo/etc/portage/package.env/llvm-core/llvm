@@ -1,0 +1,2 @@
+llvm-core/llvm notmpfs.conf ramhog-8.conf
+llvm-core/clang notmpfs.conf ramhog-8.conf

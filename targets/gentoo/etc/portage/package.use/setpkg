@@ -1,0 +1,4 @@
+media-libs/tiff lzma
+dev-python/pyside uitools
+sci-libs/opencascade json
+sci-ml/ggml rocm vulkan

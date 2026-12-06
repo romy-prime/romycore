@@ -1,0 +1,4 @@
+sci-ml/ollama ~amd64
+sci-ml/* ~amd64
+dev-util/nvidia-cuda-toolkit ~amd64
+dev-libs/cudnn* ~amd64

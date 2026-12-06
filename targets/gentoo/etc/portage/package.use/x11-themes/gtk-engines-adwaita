@@ -1,0 +1,4 @@
+x11-themes/gtk-engines-adwaita abi_x86_32
+# required by dev-util/catalyst-4.2.0::gentoo[-qcow2,iso]
+# required by dev-util/catalyst (argument)
+>=sys-boot/grub-2.16-r2 grub_platforms_efi-32

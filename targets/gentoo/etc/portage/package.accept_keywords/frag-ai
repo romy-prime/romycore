@@ -1,0 +1,7 @@
+app-misc/frag-ai **
+dev-python/soundfile ~amd64
+sci-ml/accelerate ~amd64
+sci-ml/pytorch ~amd64
+sci-ml/safetensors ~amd64
+sci-ml/transformers ~amd64
+sci-ml/torchvision ~amd64
