@@ -1,0 +1,96 @@
+# bash completion for setpkg
+
+_setpkg_atoms() {
+    local cur="$1"
+    local repos_dir="/var/db/repos"
+    [[ -d "$repos_dir" ]] || return
+
+    if [[ "$cur" == */* ]]; then
+        local cat="${cur%%/*}"
+        local pkg_prefix="${cur#*/}"
+        local matches=() d
+        for d in "$repos_dir"/*/"$cat"/"$pkg_prefix"*; do
+            [[ -d "$d" ]] && matches+=("${cat}/${d##*/}")
+        done
+        COMPREPLY=( $(compgen -W "${matches[*]}" -- "$cur") )
+    else
+        local cats=() d base
+        for d in "$repos_dir"/*/"$cur"*; do
+            [[ -d "$d" ]] || continue
+            base="${d##*/}"
+            case "$base" in
+                eclass|licenses|metadata|profiles|scripts|.*) continue ;;
+            esac
+            cats+=("${base}/")
+        done
+        compopt -o nospace
+        COMPREPLY=( $(compgen -W "${cats[*]}" -- "$cur") )
+    fi
+}
+
+_setpkg() {
+    local cur prev words cword
+    _init_completion || return
+
+    local target=""
+    local has_atom=0
+    local i word
+
+    for ((i = 1; i < cword; i++)); do
+        word="${words[i]}"
+        case "$word" in
+            -u|--use) target="package.use" ;;
+            -m|-m+|--mask) target="package.mask" ;;
+            -m-|--unmask) target="package.unmask" ;;
+            -e|--env) target="package.env" ;;
+            -k|--accept-keywords) target="package.accept_keywords" ;;
+            -f|--file) ((i++)) ;;
+            -*) ;;
+            +|-) ;;
+            *) has_atom=1 ;;
+        esac
+    done
+
+    # Complete filename inside /etc/portage/package.<target>/ for -f/--file
+    if [[ "$prev" == "-f" || "$prev" == "--file" ]]; then
+        if [[ -n "$target" && -d "/etc/portage/$target" ]]; then
+            local files=() f
+            for f in "/etc/portage/$target"/*; do
+                [[ -f "$f" ]] && files+=("${f##*/}")
+            done
+            COMPREPLY=( $(compgen -W "${files[*]}" -- "$cur") )
+        fi
+        return
+    fi
+
+    # Complete switches
+    if [[ "$cur" == -* ]]; then
+        local opts="-u --use -m -m+ -m- --mask --unmask -e --env -k --accept-keywords -f --file -o --overwrite -r --remove -l --list -n --dry-run -h --help"
+        COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+        return
+    fi
+
+    # Complete package atom if not yet provided
+    if (( ! has_atom )); then
+        _setpkg_atoms "$cur"
+        return
+    fi
+
+    # Complete values after the atom
+    case "$target" in
+        package.env)
+            if [[ -d /etc/portage/env ]]; then
+                local envs=() e
+                for e in /etc/portage/env/*; do
+                    [[ -f "$e" ]] && envs+=("${e##*/}")
+                done
+                COMPREPLY=( $(compgen -W "${envs[*]}" -- "$cur") )
+            fi
+            ;;
+        package.accept_keywords)
+            COMPREPLY=( $(compgen -W "~amd64 ** *" -- "$cur") )
+            ;;
+    esac
+}
+
+complete -F _setpkg setpkg

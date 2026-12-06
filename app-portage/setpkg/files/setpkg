@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""
+setpkg - Manage Gentoo /etc/portage/package.* entries from the command line.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+PORTAGE_DIR = Path("/etc/portage")
+
+TARGETS = {
+    "use": PORTAGE_DIR / "package.use",
+    "mask": PORTAGE_DIR / "package.mask",
+    "unmask": PORTAGE_DIR / "package.unmask",
+    "env": PORTAGE_DIR / "package.env",
+    "keywords": PORTAGE_DIR / "package.accept_keywords",
+}
+
+
+def normalize_mask_args(argv: list[str]) -> list[str]:
+    """Allow -m+ and -m- (with or without a space) as shorthand for --mask / --unmask."""
+    normalized: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "-m+":
+            normalized.append("--mask")
+        elif arg == "-m-":
+            normalized.append("--unmask")
+        elif arg in {"-m", "--mask"} and i + 1 < len(argv) and argv[i + 1] in {"+", "-"}:
+            sign = argv[i + 1]
+            normalized.append("--unmask" if sign == "-" else "--mask")
+            i += 1
+        else:
+            normalized.append(arg)
+        i += 1
+    return normalized
+
+
+def resolve_target_file(base_path: Path, filename: str) -> Path:
+    """Return the file to edit, handling both file-based and directory-based configs."""
+    if base_path.is_dir():
+        return base_path / filename
+    return base_path
+
+
+def merge_values(existing: list[str], incoming: list[str]) -> list[str]:
+    """Merge incoming values into existing ones, flipping negated flags and deduplicating."""
+    merged: list[str] = []
+    for val in existing + incoming:
+        base = val.lstrip("-")
+        merged = [item for item in merged if item != val and item.lstrip("-") != base]
+        merged.append(val)
+    return merged
+
+
+def list_entries(base_path: Path, atom_filter: str | None = None) -> None:
+    """List entries from a single file or all files inside a Portage config directory."""
+    if not base_path.exists():
+        print(f"Path does not exist: {base_path}", file=sys.stderr)
+        sys.exit(1)
+
+    files = sorted(p for p in base_path.iterdir() if p.is_file()) if base_path.is_dir() else [base_path]
+    found = False
+
+    for file_path in files:
+        try:
+            lines = file_path.read_text(encoding="utf-8").splitlines()
+        except PermissionError:
+            print(f"Permission denied reading {file_path}", file=sys.stderr)
+            continue
+
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if atom_filter and atom_filter not in stripped:
+                continue
+            print(f"{file_path}: {stripped}")
+            found = True
+
+    if not found:
+        print("No matching entries found.")
+
+
+def update_file(
+    target_file: Path,
+    atom: str,
+    values: list[str],
+    remove: bool = False,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> None:
+    """Add, merge, overwrite, or remove an entry, keeping at most one line per atom."""
+    lines: list[str] = []
+    if target_file.exists():
+        lines = target_file.read_text(encoding="utf-8").splitlines()
+
+    existing_values: list[str] = []
+    updated_lines: list[str] = []
+    insert_index: int | None = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            parts = stripped.split()
+            if parts[0] == atom:
+                if insert_index is None:
+                    insert_index = len(updated_lines)
+                existing_values.extend(parts[1:])
+                continue  # Collapse all matching lines into a single entry
+        updated_lines.append(line)
+
+    matched = insert_index is not None
+
+    if not remove:
+        final_values = merge_values([], values) if overwrite else merge_values(existing_values, values)
+        new_entry = f"{atom} {' '.join(final_values)}".strip()
+        if matched:
+            updated_lines.insert(insert_index, new_entry)
+        else:
+            updated_lines.append(new_entry)
+
+    output = "\n".join(updated_lines) + ("\n" if updated_lines else "")
+
+    if dry_run:
+        if remove:
+            action = "remove"
+        elif matched:
+            action = "overwrite" if overwrite else "merge"
+        else:
+            action = "add"
+        print(f"[DRY RUN] Would {action} in {target_file}:")
+        print(output if output else "(empty file)")
+        return
+
+    try:
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_text(output, encoding="utf-8")
+    except PermissionError:
+        print(f"Error: Permission denied writing to {target_file}. Run with sudo/root.", file=sys.stderr)
+        sys.exit(1)
+
+    if remove:
+        status = f"Removed {atom} from {target_file}" if matched else f"{atom} not found in {target_file}"
+    else:
+        status = f"Updated {target_file}: {new_entry}"
+    print(status)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="setpkg",
+        description="Manage /etc/portage/package.{use,mask,unmask,env,accept_keywords} entries.",
+    )
+
+    target_group = parser.add_mutually_exclusive_group(required=True)
+    target_group.add_argument("-u", "--use", action="store_const", const="use", dest="target",
+                              help="Modify /etc/portage/package.use")
+    target_group.add_argument("-m", "--mask", action="store_const", const="mask", dest="target",
+                              help="Modify /etc/portage/package.mask (also accepts -m+)")
+    target_group.add_argument("--unmask", action="store_const", const="unmask", dest="target",
+                              help="Modify /etc/portage/package.unmask (also accepts -m-)")
+    target_group.add_argument("-e", "--env", action="store_const", const="env", dest="target",
+                              help="Modify /etc/portage/package.env")
+    target_group.add_argument("-k", "--accept-keywords", action="store_const", const="keywords", dest="target",
+                              help="Modify /etc/portage/package.accept_keywords")
+
+    parser.add_argument("-f", "--file", default="setpkg",
+                        help="Filename to use inside directory-based configs (default: setpkg)")
+    parser.add_argument("-o", "--overwrite", action="store_true",
+                        help="Overwrite existing entry instead of merging values")
+    parser.add_argument("-r", "--remove", action="store_true",
+                        help="Remove the entry for the specified package atom")
+    parser.add_argument("-l", "--list", action="store_true",
+                        help="List entries in the selected Portage config (optionally filtered by atom)")
+    parser.add_argument("-n", "--dry-run", action="store_true",
+                        help="Show what would be written without modifying files")
+
+    parser.add_argument("atom", nargs="?", help="Package atom (e.g., app-editors/vim or =dev-lang/python-3.12*)")
+    parser.add_argument("values", nargs="*", help="Flags, keywords, or env files (e.g., X -wayland, ~amd64)")
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args(normalize_mask_args(sys.argv[1:]))
+    base_path = TARGETS[args.target]
+
+    if args.list:
+        list_entries(base_path, args.atom)
+        return
+
+    if not args.atom:
+        parser.error("A package atom is required unless using -l/--list.")
+
+    if args.target in {"use", "env"} and not args.remove and not args.values:
+        parser.error(f"--{args.target} requires at least one value (flag or env file).")
+
+    target_file = resolve_target_file(base_path, args.file)
+    update_file(
+        target_file=target_file,
+        atom=args.atom,
+        values=args.values,
+        remove=args.remove,
+        overwrite=args.overwrite,
+        dry_run=args.dry_run,
+    )
+
+
+if __name__ == "__main__":
+    main()
