@@ -1,0 +1,10 @@
+--- a/sci-ml/ollama/ollama-0.40.18.ebuild
++++ b/sci-ml/ollama/ollama-0.40.18.ebuild
+@@ -40,6 +40,7 @@
+ PATCHES=(
+ 	"${FILESDIR}"/${PN}-0.31.1-ggml.patch
+ 	"${FILESDIR}"/${PN}-0.34.2-cmake.patch
++	"${FILESDIR}"/100-romy-modelstore-lock.patch
+ )
+ 
+ src_prepare() {

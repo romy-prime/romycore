@@ -1,0 +1,883 @@
+--- a/docs/ollama-store-migration.md
++++ b/docs/ollama-store-migration.md
+@@ -4,13 +4,15 @@
+ 
+ Romy keeps one authoritative Ollama store and allows multiple Ollama endpoints to consume it. Endpoint count does not imply store count. v12.5 resolves each enabled Ollama backend from the live listener process environment where possible (`OLLAMA_MODELS`, or `HOME/.ollama/models`), then the managed runtime environment used to start a stopped child, then an explicit backend path, and finally one unambiguous configured provider-store mapping. It identifies existing directories by filesystem device+inode where supported; canonical-path identity is labelled as weaker evidence.
+ 
+-`romyctl model-storage discover` and `GET /api/v1/settings/model-storage/discovery` are read-only. Each backend reports its path source, filesystem identity, shared consumers, listener-process inspection result and provider-lock status. Provider-lock verification is performed by checking the Ollama `X-Romy-Model-Store-Lock` response header for `flock-v1`.
++`romyctl model-storage discover` and `GET /api/v1/settings/model-storage/discovery` are read-only. Each backend reports its path source, filesystem identity, shared consumers, listener-process inspection result and provider-lock status. Romy recognizes the legacy `flock-v1` marker and the current `flock-directory-v1` marker. The current ZN2 provider patch advertises `flock-directory-v1`; endpoints sharing a store must use a mutually compatible lock implementation. A recognized marker is not proof that different lock protocol versions coordinate with one another.
+ 
+ ## Gentoo provider-side lock
+ 
+-Core-level locks coordinate jobs inside this Core and Core processes sharing the same state lock directory. They cannot protect direct HTTP requests to an Ollama process or an independent client. `packaging/gentoo/patches/ollama-0.40.18-romy-model-store-lock.patch` adds a Linux cross-process `flock(2)` to the existing Ollama 0.40.18 source. All provider processes using the same `OLLAMA_MODELS` directory share `<OLLAMA_MODELS>/.romy-model-store.lock`.
++Core-level locks coordinate jobs inside this Core and Core processes sharing the same state lock directory. They cannot protect direct HTTP requests to an Ollama process or an independent client. The tested Gentoo Ollama 0.40.18 patch adds a Linux cross-process `flock(2)` on an open file descriptor for the effective `OLLAMA_MODELS` directory itself. Processes opening the same physical directory inode coordinate through the same kernel lock; no `.romy-model-store.lock` file is created.
+ 
+-The patch covers pull, create, blob upload, copy, delete and Ollama startup repair/prune. Read-only inventory and inference are not locked. It must be added to the existing Ollama ebuild in `/var/db/repos/allen`, retaining the current CUDA/ROCm/Vulkan/CPU and GGML integration. Do not create a replacement ebuild and do not modify `/usr/bin/ollama` in place. The patch is not active until the existing package is rebuilt and every provider process sharing the store is restarted. `model-storage discover` reports endpoints that do not return the marker.
++The patch covers pull, push, create, blob upload, copy, delete and Ollama startup repair/prune. Read-only inventory and inference are not locked. The current patch advertises `X-Romy-Model-Store-Lock: flock-directory-v1`. Romy also recognizes the older `flock-v1` marker for discovery compatibility, but the older lock-file implementation and directory-inode implementation are different lock objects: do not mix those provider versions on one shared store and do not assume they interoperate.
++
++On ZN2 the tested patch was first deployed as a Portage user patch at `/etc/portage/patches/sci-ml/ollama-0.40.18/100-romy-modelstore-lock.patch`, built into a binary package, installed, and the three production Core-managed endpoints were restarted. This proves the patch can be tested independently of ebuild integration. For reproducible Gentoo builds, the same tested patch still must be integrated into the existing Ollama ebuild in `/var/db/repos/allen`, preserving current CUDA/ROCm/Vulkan/CPU and GGML integration. Do not create a replacement ebuild or modify `/usr/bin/ollama` in place. `model-storage discover` reports endpoints that do not return a recognized marker.
+ 
+ ## Inspect a store
+ 
+@@ -64,7 +66,7 @@
+ 
+ Do not run this until the dry-run has no data-integrity blockers and an explicit maintenance window has been arranged so no Ollama server is using either store. The tool does not stop services. It refuses to copy if a matching `ollama serve` process is running. This is intentionally conservative: it prevents an uncoordinated writer from changing manifests or blobs while the migration is in progress.
+ 
+-The copy operation acquires the destination provider lock, rechecks that no local Ollama server has started against either store, re-plans under the lock, copies only missing SHA-256 blobs using temporary files and atomic no-replace links, then copies legacy manifests and recreates v2 manifest symlinks only after their target blobs are present. It verifies the completed destination, including recursive manifest-list references. Directory ownership/modes on newly created destination paths are set to the requested owner/group and setgid `2770`; copied files are `0660`. The existing destination content is never overwritten. Conflicts, corruption or symlinks escaping the store stop the operation.
++The copy operation acquires an exclusive `flock(2)` on the destination model-store directory inode itself, matching the current `flock-directory-v1` Ollama provider patch. It then rechecks that no local Ollama server has started against either store, re-plans under the lock, copies only missing SHA-256 blobs using temporary files and atomic no-replace links, then copies legacy manifests and recreates v2 manifest symlinks only after their target blobs are present. It verifies the completed destination, including recursive manifest-list references. Directory ownership/modes on newly created destination paths are set to the requested owner/group and setgid `2770`; copied files are `0660`. The existing destination content is never overwritten. Conflicts, corruption or symlinks escaping the store stop the operation.
+ 
+ ## Resume and rollback
+ 
+--- a/packaging/gentoo/OLLAMA-MODEL-STORE-LOCK.md
++++ b/packaging/gentoo/OLLAMA-MODEL-STORE-LOCK.md
+@@ -1,75 +1,83 @@
+ # Gentoo Ollama shared-model-store lock patch
+ 
+-`patches/ollama-0.40.18-romy-model-store-lock.patch` targets the installed
+-Gentoo Ollama source version **0.40.18** used for the ZN2 CUDA/Vulkan/CPU
+-build. It adds a cross-process `flock(2)` in the provider itself, using the
+-same lock filename as the Romy migration utility:
++`patches/ollama-0.40.18-romy-model-store-lock.patch` targets the Gentoo
++Ollama **0.40.18** source used for the ZN2 CUDA/Vulkan/CPU build. The tested
++version is the directory-inode implementation identified by
++`X-Romy-Model-Store-Lock: flock-directory-v1`.
+ 
+-```
+-<OLLAMA_MODELS>/.romy-model-store.lock
+-```
++## Lock design and scope
+ 
+-The patch serializes provider mutations initiated through the native Ollama
+-HTTP API, including direct clients that bypass Romy's own store coordinator:
++On Linux, the provider opens the effective `OLLAMA_MODELS` directory and
++acquires an exclusive `flock(2)` on that directory file descriptor. Separate
++Ollama processes opening the same physical directory inode coordinate through
++the same kernel lock. The implementation does not create a lock file. All
++processes sharing the store must have sufficient directory access and must run
++a compatible provider-lock implementation.
++
++The patch serializes these native HTTP API mutations:
+ 
+ - `POST /api/pull`
++- `POST /api/push`
+ - `POST /api/create`
+ - `POST /api/blobs/<digest>`
+ - `POST /api/copy`
+ - `DELETE /api/delete`
+ 
+-It also serializes Ollama's startup blob repair and prune pass. Inference,
+-`/api/tags`, `/api/ps`, and other read-only calls are not locked. A pull holds
+-the lock for the lifetime of its streamed HTTP handler, so another writer to
+-the same model store waits until the first pull completes.
++It also serializes Ollama startup blob repair and prune. Read-only inventory,
++inference, `/api/tags` and `/api/ps` are not locked. The lock remains held for
++the complete handler lifetime, including streamed pull and push operations.
+ 
+-## Apply in the existing overlay
++The older `flock-v1` implementation used a lock file and therefore uses a
++different kernel lock object. Romy continues to recognize that marker for
++discovery compatibility, but `flock-v1` and `flock-directory-v1` providers
++must not be mixed on one shared store. The migration utility's current lock
++uses the directory inode and interoperates with `flock-directory-v1`.
+ 
+-Do not create a second Ollama ebuild or replace the current GGML/Ollama
+-packaging. Add this patch to the existing Ollama ebuild's `FILESDIR` patch list for
+-the exact 0.40.18 source. Preserve the CUDA, ROCm, Vulkan,
+-CPU, install-path and Gentoo-specific changes already present in the ebuild.
++## ZN2 test deployment
+ 
+-Before applying, unpack the exact source used by the installed ebuild and run:
++The new patch was first tested independently through Portage's user-patch
++mechanism at:
+ 
+-```bash
+-git -C <ollama-0.40.18-source> apply --check \
+-  <existing-ollama-ebuild-FILESDIR>/ollama-0.40.18-romy-model-store-lock.patch
++```text
++/etc/portage/patches/sci-ml/ollama-0.40.18/100-romy-modelstore-lock.patch
+ ```
+ 
+-Then apply through the ebuild's normal patch phase and rebuild/reinstall that
+-same Ollama package. Do not patch `/usr/bin/ollama` in place. The source patch
+-is version-pinned; if the ebuild uses a different revision or already has
+-locally modified `server/routes.go`, rebase the small route hunk against that
+-source and test the patch before merging it.
++The build used the existing Gentoo `sci-ml/ollama-0.40.18::gentoo` ebuild,
++`--buildpkgonly`, and local source patches. Portage applied all patch files,
++compiled Ollama, created the binary package, and the binary package was then
++merged. The tested patch SHA-256 was:
+ 
+-After installation, verify each endpoint exposes the marker:
+-
+-```sh
+-for port in 11434 11435 11436; do
+-  printf "port %s: " "$port"
+-  curl -sSI "http://127.0.0.1:$port/api/version" | grep -i \
+-    "^X-Romy-Model-Store-Lock: flock-v1" || true
+-done
++```text
++9e7b2db4b107a672cf0e81f3807bab6d8cd08a38eab41c827a14a1cabee65547
+ ```
+ 
+-Every endpoint sharing the store must return the marker. Romy's `model-storage
+-discover` command reports the same status. An endpoint without the marker can
+-still bypass provider-level serialization and must not be treated as covered.
++After restarting the three production Core-managed endpoints (11434, 11435
++and 11436), each returned `flock-directory-v1`. The three listeners resolved
++to `/srv/models/providers/ollama/models` with the same filesystem device and
++inode. An external directory `flock` blocked each endpoint's pull handler,
++and a 15-case test covering push, create, blob upload, copy and delete across
++all three endpoints passed. Requests intentionally used invalid/incomplete
++payloads and returned HTTP 400 only after the lock was released; no model
++mutation was performed. This validates middleware lock acquisition and
++serialization, not successful mutation semantics or startup-maintenance
++contention.
+ 
+-The provider lock is complementary to Romy's Core coordinator: Core prevents
+-Romy-managed job/assignment races and tracks jobs; the provider lock makes all
+-Ollama HTTP API writers to one physical `OLLAMA_MODELS` directory cooperate, even
+-when they come from independent endpoints or direct API clients. Direct filesystem
+-edits made outside Ollama are not covered. The filesystem must allow all Ollama
+-processes sharing one store to read/write the lock file.
+-The Romy system service uses `romycore:romycore` and `UMask=0007`, so the
+-production endpoints inherit the shared group and setgid model-store layout.
++The external v10 test endpoint on 11437 remains external by design and was not
++verified as participating in the new lock protocol. It shares the same
++configured store and must be treated as an unverified writer; do not claim
++store-wide protection while it is active without separately verifying its
++provider lock.
+ 
+-## Scope and verification
++## Reproducible ebuild integration (still pending)
+ 
+-This is an upstream-v0.40.18 source patch, not an ebuild already installed on
+-ZN2. Verify its applicability against the exact local ebuild source, then
+-rebuild Ollama and test that concurrent pulls/copies/deletes against multiple
+-endpoints sharing the same `OLLAMA_MODELS` path serialize. Do not treat a
+-successful Romy-level lock test as proof that direct API clients are covered.
++The Portage user-patch test proves that the patch applies and builds against
++the current Gentoo 0.40.18 ebuild. For reproducible package builds, integrate
++this exact tested patch into the existing Ollama ebuild's `FILESDIR` patch
++list in `/var/db/repos/allen`. Do not create a second Ollama ebuild or replace
++the current GGML/Ollama packaging. Preserve the CUDA, ROCm, Vulkan, CPU,
++install-path and Gentoo-specific changes already present in that ebuild.
++
++Before integrating, test the patch against the exact source revision used by
++the local ebuild. Keep the Portage user-patch copy until the ebuild-managed
++patch has been built and verified; avoid applying both copies to the same
++source build. Do not patch `/usr/bin/ollama` in place.
+--- a/docs/build-status.md
++++ b/docs/build-status.md
+@@ -37,6 +37,14 @@
+ 
+ The OpenAPI 3.1 YAML parses successfully and includes the model-storage, provider, unified catalogue, provider-runtime lifecycle, task-routing and runtime-identity endpoints. Automated tests exercise shared-store serialization across backend IDs, persistent locks across Core coordinator instances sharing a state directory, duplicate pull prevention by store, cross-consumer verification, assignment/deletion coordination, structured Ollama router output, malformed-output recovery, explicit-intent fallback and tiny-model route proposal validation. Existing runtime tests continue to cover process readiness, stop, external-process non-adoption, API ownership defaults and unsafe environment rejection.
+ 
++## ZN2 provider-lock validation (2026-12-06)
++
++- The tested Ollama 0.40.18 patch was installed as a Portage user patch under `/etc/portage/patches/sci-ml/ollama-0.40.18/`, built with `--buildpkgonly`, and installed from the resulting binary package. It has not yet been integrated into the `allen` ebuild.
++- The production endpoints 11434, 11435 and 11436 are managed by the single `romy.service` under `romycore:romycore`. All three resolve to `/srv/models/providers/ollama/models` with filesystem device 43 and inode 261, and all three advertise `flock-directory-v1`.
++- A held external directory-inode `flock` blocked `/api/pull` on all three endpoints (3/3). A second test covered `/api/push`, `/api/create`, `/api/blobs/<digest>`, `/api/copy` and `/api/delete` on each endpoint (15/15). Test requests intentionally used invalid/incomplete payloads and returned HTTP 400 after lock release; no model changes were made. These tests validate middleware acquisition/serialization, not successful mutations or startup-maintenance contention.
++- The external v10 test endpoint 11437 remains external by design. Its lock was not verified by v12.5 discovery; because it maps to the same store, it remains an unverified external writer and a blocker for any claim of store-wide protection or migration execution while active.
++- Romy discovery was updated to recognize `flock-directory-v1` while retaining recognition of the older `flock-v1` marker. The current migration utility locks the destination directory inode; the older lock-file protocol is a distinct lock object and must not be mixed with the directory-inode protocol on one shared store.
++
+ ## Explicitly not complete
+ 
+ - No production frontend yet.
+@@ -44,15 +52,15 @@
+ - Execution verification is conservative and Linux/local-Ollama only. It requires visible provider process ancestry, device telemetry and an unambiguous Vulkan-to-PCI identity match. Attribution is backend-process-level rather than per-model. CPU-only verification, remote endpoints, other providers, full Vulkan PCI-bus correlation, scheduling and guided BIOS/kernel remediation remain incomplete. It has passed local automated tests but still requires validation on the target workstation.
+ - The existing runtime supervisor supports explicitly managed local Ollama child processes only. v12 provisions the `romycore:romycore` identity and one Core systemd unit; reattaching to provider processes after an unclean Core crash and runtime adapters beyond Ollama remain unimplemented. The three ZN2 Ollama backends are migrated as managed registrations in that Core, not as separate systemd units.
+ - v12.5 discovers live local Ollama listener environments and groups endpoints by filesystem identity. Where procfs access is restricted, it reports configured mappings as assumptions instead of treating them as verified.
+-- Core-level locks cover Romy-managed jobs. A Gentoo Ollama 0.40.18 provider-side flock patch is prepared and discovery checks its `X-Romy-Model-Store-Lock: flock-v1` marker. It is not active until added to the existing overlay ebuild, rebuilt and all endpoints using that store are restarted.
++- Core-level locks cover Romy-managed jobs. The Gentoo Ollama 0.40.18 directory-inode provider-lock patch is active on the three ZN2 production endpoints through a Portage user-patch build; all three advertise `X-Romy-Model-Store-Lock: flock-directory-v1` and discovery reports `verified`. The tested provider patch and exact checksum are recorded in `packaging/gentoo/OLLAMA-MODEL-STORE-LOCK.md`. Reproducible integration into the existing `/var/db/repos/allen` ebuild is still pending.
+ - No ComfyUI, llama.cpp, vLLM, LocalAI, InvokeAI, Diffusers, TTS or other non-Ollama adapter implementation. The router reports those as missing integrations instead of inventing an executable route.
+ - No end-to-end chat workflow execution yet. Router plans are read-only proposals, require approval and do not create workflow jobs; the final single chat interface and durable pipeline engine are still required.
+-- The source includes a read-only Ollama migration planner and an explicit SHA-256 verified copy command. The actual ZN2 legacy-store copy has not been executed; the tool requires a clean preflight and no live Ollama process using either store. It preserves the source and supports resuming partial copies. General scheduled backup/snapshot management is not implemented.
++- The source includes a read-only Ollama migration planner and an explicit SHA-256 verified copy command. The migration utility now locks the destination directory inode, matching the current `flock-directory-v1` provider implementation; `go test ./internal/storage -count=1` passed, including the directory-lock interoperability test, and the updated standalone utility built successfully on ZN2. The actual ZN2 legacy-store copy has not been executed; the tool requires a clean preflight and no live Ollama process using either store. It preserves the source and supports resuming partial copies. General scheduled backup/snapshot management is not implemented.
+ - No safe archive staging/copy/cleanup executor yet.
+ - The Ollama Library search adapter is best-effort HTML parsing, not a stable catalog API.
+ - No generic credential-vault adapter has been added.
+ - The independent Knowledge Library and portable Knowledge Intake applications are architecture-defined but not yet implemented.
+-- The Gentoo Ollama patch still needs integration into the existing `/var/db/repos/allen` ebuild and a local package rebuild/marker check. Romy ebuild/service packaging still needs completion.
++- Reproducible Gentoo packaging remains incomplete: integrate the tested Ollama provider patch into the existing `/var/db/repos/allen` ebuild, then rebuild from the ebuild-managed patch source and repeat the marker/locking checks. Romy ebuild/service packaging still needs completion.
+ 
+ ## v12.5 store-integrity commands
+ 
+--- a/docs/architecture-status.md
++++ b/docs/architecture-status.md
+@@ -10,7 +10,7 @@
+ - Provider adapter registry and provider-neutral model lifecycle contract; Ollama is the first and currently only implemented adapter.
+ - Live provider-neutral model catalogue that groups only exact digest+format artifacts and retains every provider/backend/model installation reference. Digestless inventories are kept backend-scoped.
+ - Configurable top-level model-storage root and provider-specific store registrations, read-only diagnostics, explicitly approved directory preparation and v12.5 read-only endpoint-to-physical-store discovery.
+-- Shared provider-store resolution and Core-level per-store mutation coordination: installs, deletes and assignment updates serialize across all endpoints mapped to the same store; active duplicate pulls are rejected by physical store identity; install/delete results are verified across consumers. v12.5 adds filesystem device+inode identity, live Ollama process path discovery, provider-lock marker diagnostics and a source-preserving SHA-256 verified legacy-store migration utility.
++- Shared provider-store resolution and Core-level per-store mutation coordination: installs, deletes and assignment updates serialize across all endpoints mapped to the same store; active duplicate pulls are rejected by physical store identity; install/delete results are verified across consumers. v12.5 adds filesystem device+inode identity, live Ollama process path discovery, provider-lock marker diagnostics and a source-preserving SHA-256 verified legacy-store migration utility. On ZN2, the three production endpoints now run the tested `flock-directory-v1` provider patch; the migration utility acquires the same destination directory-inode lock.
+ - Initial local tiny-model task router exposed through `POST /api/v1/router/plan` and `romyctl router plan`; proposals are validated by Core against live capabilities, endpoint reachability, modalities and installed model inventory.
+ - Stable capability registry for model-to-function assignments; recommended providers are suggestions, not a permanent provider allow-list.
+ - Persistent application configuration and job history, initial Linux hardware inventory and compute-runtime probes.
+@@ -25,7 +25,7 @@
+ - Only Ollama is implemented as a model provider. The provider-neutral registry/adapter contract is in place, but additional adapters are not.
+ - The v12.5 migration utility is implemented and tested in the source, but the actual ZN2 76 GB legacy-store copy has not been executed. It remains a separately approved maintenance operation and never deletes the source. A general snapshot/backup scheduler is not implemented.
+ - Catalogue artifact deduplication remains digest+format based. Physical shared-store membership is determined separately by configured canonical provider-store paths and per-endpoint mappings.
+-- Store locks coordinate operations sent through this Core and Core processes that share its state directory. Direct calls to provider APIs and independent Core installations with different state directories bypass the application-level lock; provider-level locking in patched provider builds remains a useful additional safeguard.
++- Store locks coordinate operations sent through this Core and Core processes that share its state directory. Direct calls to provider APIs and independent Core installations with different state directories bypass the application-level lock; the tested `flock-directory-v1` provider patch adds cross-process locking for direct Ollama API mutations. The ZN2 external v10 test endpoint 11437 remains unverified and is not included in the three-endpoint production lock-validation result.
+ - Linux local-Ollama probes can now correlate backend process trees with NVIDIA per-process telemetry and DRM fdinfo allocations. Vulkan physical-device type can classify a PCI device when the vendor/device identity is unique. Probes report the Core/listener UID relationship, but process attribution across independently managed service accounts remains unavailable unless an explicit service-integration permission model is implemented. This is conservative evidence, not full per-model scheduling; CPU-only verification, remote providers, complete PCI correlation for duplicate device IDs, and guided repair remain incomplete.
+ - Runtime identity policy and the v11 Core-owned process supervisor are implemented for local Ollama: same login account in single-user mode, or one shared `romycore` account in system mode. The v12 systemd package provisions the `romycore` account, Core unit and GPU device supplementary groups. For the ZN2 systemd cutover, the existing three Ollama service wrappers are retired and their backend registrations become managed child processes of this Core. Other applications still need their own adapters in the same Core-managed architecture.
+ - Legacy endpoint names are imported as unverified preferences. A port number is not evidence that a backend uses CPU, iGPU or a particular discrete GPU.
+@@ -37,7 +37,7 @@
+ 
+ ## Implementation order
+ 
+-1. Finish the v12.5 Gentoo provider patch integration on ZN2, run the legacy-store dry-run, and execute the source-preserving copy only in an approved maintenance window.
++1. Integrate the already-tested Ollama 0.40.18 directory-inode provider patch into the existing `/var/db/repos/allen` ebuild for reproducible builds. Then run the legacy-store dry-run and execute the source-preserving copy only in an approved maintenance window after all store consumers, including external endpoint 11437, have been safely accounted for.
+ 2. Add ComfyUI and additional provider adapters without changing the model-manager and routing contracts.
+ 3. Complete model-specific capability checks, resource estimation and dispatcher ranking from live hardware/runtime data.
+ 4. Connect the task router to the durable workflow engine so approved plans become executable jobs with dependencies, retries, cancellation and output manifests.
+--- a/CHANGELOG-v12.5.md
++++ b/CHANGELOG-v12.5.md
+@@ -27,3 +27,12 @@
+ - The provider lock is active only after the patch is integrated into the existing Gentoo Ollama ebuild, rebuilt and every endpoint sharing the store is restarted. Discovery reports whether a running endpoint exposes the marker.
+ - The actual ZN2 `/var/lib/ollama` to `/srv/models` copy has not been run by this source release. It requires a clean dry-run and a separately approved maintenance window; the legacy source is never deleted by the utility.
+ - Filesystem snapshot scheduling, generic backup management, non-Ollama provider adapters and v13 workflow execution remain future work.
++
++## ZN2 validation addendum — 2026-12-06
++
++- The new Ollama 0.40.18 provider patch was tested through `/etc/portage/patches/sci-ml/ollama-0.40.18/`, built as a binary package without an initial merge, then installed from that binary package. The exact tested patch SHA-256 is `9e7b2db4b107a672cf0e81f3807bab6d8cd08a38eab41c827a14a1cabee65547`. Integration into the existing `allen` ebuild remains future packaging work.
++- The three production Core-managed endpoints (11434, 11435, 11436) share `/srv/models/providers/ollama/models`, resolve to the same filesystem device/inode, and advertise `flock-directory-v1`. Romy discovery reports the provider lock as verified for all three.
++- Runtime lock-wait checks passed for pull on all three endpoints and for push, create, blob upload, copy and delete on all three endpoints (18 checks total). Each test held an external `flock` on the model-store directory inode; intentionally invalid requests returned HTTP 400 only after the lock was released. No model mutation was performed.
++- Romy discovery now recognizes both `flock-v1` and `flock-directory-v1`. The v12.5 migration utility was updated to lock the destination directory inode, matching the current provider patch; `go test ./internal/storage -count=1` passed, and the updated `romy-store-migrate` binary built successfully. The legacy `flock-v1` lock-file protocol is a different lock object and must not be mixed with the directory-inode protocol on one shared store.
++- The separate external v10 test endpoint 11437 remains outside the production Core runtime manager by design. Its provider lock was not verified, so it remains an unverified external writer while it shares the production store.
++- No successful live model mutation, startup-maintenance contention test, or legacy-store copy was performed.
+--- a/UPDATE-v12.5.md
++++ b/UPDATE-v12.5.md
+@@ -38,6 +38,4 @@
+ 
+ ## Gentoo provider patch
+ 
+-`packaging/gentoo/patches/ollama-0.40.18-romy-model-store-lock.patch` is intended for the existing Ollama 0.40.18 ebuild in `/var/db/repos/allen`. Add it to that ebuild's existing patch list and rebuild the existing package; preserve the current GGML and CUDA/ROCm/Vulkan/CPU configuration. Do not patch the installed binary in place and do not create a parallel ebuild. Verify each listener returns `X-Romy-Model-Store-Lock: flock-v1` before treating direct Ollama API mutations as protected.
+-
+-The provider patch is not applied to the user's overlay or installed by this source update.
++`packaging/gentoo/patches/ollama-0.40.18-romy-model-store-lock.patch` contains the tested Linux directory-inode provider-lock patch for the existing Ollama 0.40.18 ebuild. On ZN2 it was first tested through `/etc/portage/patches/sci-ml/ollama-0.40.18/` and installed from a Portage-built binary package; all three production endpoints returned `X-Romy-Model-Store-Lock: flock-directory-v1`. For reproducible builds, integrate this exact patch into the existing `/var/db/repos/allen` ebuild's patch list, preserving the current GGML and CUDA/ROCm/Vulkan/CPU configuration. Do not patch the installed binary in place or create a parallel ebuild. The separate v10 test endpoint 11437 remains external and was not verified as participating in the provider lock.
+--- a/packaging/gentoo/patches/ollama-0.40.18-romy-model-store-lock.patch
++++ b/packaging/gentoo/patches/ollama-0.40.18-romy-model-store-lock.patch
+@@ -1,32 +1,352 @@
+-From 7f4e6326e5b5 Mon Sep 17 00:00:00 2001
+-Subject: [PATCH] server: coordinate mutations for a shared Ollama model store
+-
+-Use one advisory flock per effective OLLAMA_MODELS directory. The lock is
+-shared by every Ollama server process using that store, including API clients
+-that bypass Romy Core. Cover pull, create, blob upload, copy and delete, plus
+-startup blob repair/pruning. Inference and read-only inventory remain unlocked.
+-
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Romy <romy@localhost>
++Date: Sun, 6 Dec 2026 00:00:00 -0500
++Subject: [PATCH] server: serialize shared model-store maintenance and mutations
++
++Add a Linux advisory flock on the model-store directory inode. All Ollama
++instances using the same physical store coordinate through that inode,
++without requiring a separate lock file or lock-file ownership setup.
++
++Hold the lock for startup repair/pruning and for the complete lifetime of
++model-store API operations (including streamed pull/push operations).
++Expose the lock implementation through an HTTP response header so Romy can
++verify that an endpoint has the patched provider build.
++
++diff --git a/internal/modelstorelock/lock_linux.go b/internal/modelstorelock/lock_linux.go
++new file mode 100644
++index 0000000..1111111
++--- /dev/null
+++++ b/internal/modelstorelock/lock_linux.go
++@@ -0,0 +1,65 @@
+++//go:build linux
+++
+++package modelstorelock
+++
+++import (
+++	"errors"
+++	"fmt"
+++	"os"
+++	"sync"
+++	"syscall"
+++)
+++
+++// Version identifies the cross-process model-store lock advertised by the
+++// Ollama HTTP API. Romy checks this value before treating an endpoint as safe
+++// for shared-store mutation.
+++const Version = "flock-directory-v1"
+++
+++// Acquire obtains an exclusive advisory lock on the model-store directory.
+++// Linux flock locks are associated with the opened inode, so separate
+++// processes that resolve the same store directory coordinate even when they
+++// have different working directories or process lifetimes.
+++//
+++// The returned release function is safe to call more than once.
+++func Acquire(root string) (func() error, error) {
+++	if root == "" {
+++		return nil, errors.New("model-store path is empty")
+++	}
+++
+++	dir, err := os.Open(root)
+++	if err != nil {
+++		return nil, fmt.Errorf("open model-store directory %q: %w", root, err)
+++	}
+++
+++	info, err := dir.Stat()
+++	if err != nil {
+++		dir.Close()
+++		return nil, fmt.Errorf("stat model-store directory %q: %w", root, err)
+++	}
+++	if !info.IsDir() {
+++		dir.Close()
+++		return nil, fmt.Errorf("model-store path %q is not a directory", root)
+++	}
+++
+++	for {
+++		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX)
+++		if !errors.Is(err, syscall.EINTR) {
+++			break
+++		}
+++	}
+++	if err != nil {
+++		dir.Close()
+++		return nil, fmt.Errorf("lock model-store directory %q: %w", root, err)
+++	}
+++
+++	var once sync.Once
+++	var releaseErr error
+++	return func() error {
+++		once.Do(func() {
+++			unlockErr := syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
+++			closeErr := dir.Close()
+++			releaseErr = errors.Join(unlockErr, closeErr)
+++		})
+++		return releaseErr
+++	}, nil
+++}
++
++diff --git a/internal/modelstorelock/lock_other.go b/internal/modelstorelock/lock_other.go
++new file mode 100644
++index 0000000..1111111
++--- /dev/null
+++++ b/internal/modelstorelock/lock_other.go
++@@ -0,0 +1,14 @@
+++//go:build !linux
+++
+++package modelstorelock
+++
+++import "errors"
+++
+++// This provider lock is specifically implemented for Linux/Gentoo. Other
+++// platforms expose an explicit unsupported marker rather than claiming that
+++// cross-process store coordination is active.
+++const Version = "unsupported"
+++
+++func Acquire(root string) (func() error, error) {
+++	return nil, errors.New("Romy model-store locking is only implemented on Linux")
+++}
++
++diff --git a/internal/modelstorelock/lock_linux_test.go b/internal/modelstorelock/lock_linux_test.go
++new file mode 100644
++index 0000000..1111111
++--- /dev/null
+++++ b/internal/modelstorelock/lock_linux_test.go
++@@ -0,0 +1,63 @@
+++//go:build linux
+++
+++package modelstorelock
+++
+++import (
+++	"os"
+++	"path/filepath"
+++	"testing"
+++	"time"
+++)
+++
+++func TestAcquireSerializesIndependentDirectoryOpens(t *testing.T) {
+++	root := t.TempDir()
+++
+++	releaseFirst, err := Acquire(root)
+++	if err != nil {
+++		t.Fatal(err)
+++	}
+++
+++	secondAcquired := make(chan func() error, 1)
+++	secondErr := make(chan error, 1)
+++	go func() {
+++		release, err := Acquire(root)
+++		if err != nil {
+++			secondErr <- err
+++			return
+++		}
+++		secondAcquired <- release
+++	}()
+++
+++	select {
+++	case err := <-secondErr:
+++		t.Fatalf("second lock acquisition failed: %v", err)
+++	case <-secondAcquired:
+++		t.Fatal("second independent open acquired the lock while the first held it")
+++	case <-time.After(100 * time.Millisecond):
+++	}
+++
+++	if err := releaseFirst(); err != nil {
+++		t.Fatalf("release first lock: %v", err)
+++	}
+++
+++	select {
+++	case err := <-secondErr:
+++		t.Fatalf("second lock acquisition failed after release: %v", err)
+++	case releaseSecond := <-secondAcquired:
+++		if err := releaseSecond(); err != nil {
+++			t.Fatalf("release second lock: %v", err)
+++		}
+++	case <-time.After(5 * time.Second):
+++		t.Fatal("second lock acquisition did not proceed after the first lock was released")
+++	}
+++}
+++
+++func TestAcquireRejectsNonDirectory(t *testing.T) {
+++	path := filepath.Join(t.TempDir(), "not-a-directory")
+++	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+++		t.Fatal(err)
+++	}
+++	if _, err := Acquire(path); err == nil {
+++		t.Fatal("expected a non-directory model-store path to be rejected")
+++	}
+++}
++
++diff --git a/server/modelstore_lock.go b/server/modelstore_lock.go
++new file mode 100644
++index 0000000..1111111
++--- /dev/null
+++++ b/server/modelstore_lock.go
++@@ -0,0 +1,97 @@
+++package server
+++
+++import (
+++	"fmt"
+++	"log/slog"
+++	"net/http"
+++	"os"
+++	"time"
+++
+++	"github.com/gin-gonic/gin"
+++	"github.com/ollama/ollama/envconfig"
+++	"github.com/ollama/ollama/internal/modelstorelock"
+++	"github.com/ollama/ollama/llm"
+++	"github.com/ollama/ollama/manifest"
+++)
+++
+++// setModelStoreLockHeader lets Romy verify that this endpoint participates in
+++// the shared-store lock protocol.
+++func setModelStoreLockHeader(c *gin.Context) {
+++	c.Header("X-Romy-Model-Store-Lock", modelstorelock.Version)
+++}
+++
+++// modelStoreLockMiddleware serializes all API operations that mutate the
+++// local model store. It remains held until the handler returns; PullHandler
+++// and PushHandler do not return until their progress streams have completed.
+++func modelStoreLockMiddleware() gin.HandlerFunc {
+++	return func(c *gin.Context) {
+++		release, err := modelstorelock.Acquire(envconfig.Models())
+++		if err != nil {
+++			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+++				"error": fmt.Sprintf("acquire model-store lock: %v", err),
+++			})
+++			return
+++		}
+++
+++		defer func() {
+++			if err := release(); err != nil {
+++				slog.Error("release model-store lock", "error", err, "path", c.Request.URL.Path)
+++			}
+++		}()
+++
+++		c.Next()
+++	}
+++}
+++
+++// prepareModelStore runs startup repair and pruning while holding the same
+++// cross-process lock used by the API mutation handlers.
+++func prepareModelStore() error {
+++	modelRoot := envconfig.Models()
+++	if err := os.MkdirAll(modelRoot, 0o755); err != nil {
+++		return fmt.Errorf("create model-store directory %q: %w", modelRoot, err)
+++	}
+++
+++	release, err := modelstorelock.Acquire(modelRoot)
+++	if err != nil {
+++		return fmt.Errorf("acquire model-store lock for startup maintenance: %w", err)
+++	}
+++	defer func() {
+++		if err := release(); err != nil {
+++			slog.Error("release model-store lock after startup maintenance", "error", err)
+++		}
+++	}()
+++
+++	blobsDir, err := manifest.BlobsPath("")
+++	if err != nil {
+++		return err
+++	}
+++	if err := llm.PruneSplitModelDirs(blobsDir, time.Now().Add(-layerPruneGracePeriod)); err != nil {
+++		return err
+++	}
+++	if err := fixBlobs(blobsDir); err != nil {
+++		return err
+++	}
+++
+++	if !envconfig.NoPrune() {
+++		if _, err := manifest.Manifests(false); err != nil {
+++			slog.Warn("corrupt manifests detected, skipping prune operation.  Re-pull or delete to clear", "error", err)
+++		} else {
+++			if err := PruneLayers(); err != nil {
+++				return err
+++			}
+++
+++			for _, rootFn := range []func() (string, error){manifest.Path, manifest.V2Path} {
+++				manifestsPath, err := rootFn()
+++				if err != nil {
+++					return err
+++				}
+++
+++				if err := manifest.PruneDirectory(manifestsPath); err != nil && !os.IsNotExist(err) {
+++					return err
+++				}
+++			}
+++		}
+++	}
+++
+++	return nil
+++}
++
++diff --git a/server/routes.go b/server/routes.go
++index 2225902..5555555 100644
+ --- a/server/routes.go
+ +++ b/server/routes.go
+-@@ -2391,7 +2391,8 @@ func (s *Server) GenerateRoutes() (http.Handler, error) {
+- 	corsConfig.AllowOrigins = envconfig.AllowedOrigins()
+- 	r := gin.Default()
+- 	r.HandleMethodNotAllowed = true
+- 	r.Use(
++@@ -2396,24 +2396,29 @@
+  		cors.New(corsConfig),
+  		allowedHostsMiddleware(s.addr),
+-+		modelStoreMutationLockMiddleware(),
+  	)
+-@@ -2492,31 +2493,35 @@ func Serve(ln net.Listener) error {
+- 	if err != nil {
+- 		return err
+- 	}
+++	storeLock := modelStoreLockMiddleware()
++ 
++ 	// General
++ 	r.HEAD("/", func(c *gin.Context) { c.String(http.StatusOK, "Ollama is running") })
++ 	r.GET("/", func(c *gin.Context) { c.String(http.StatusOK, "Ollama is running") })
++-	r.HEAD("/api/version", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"version": version.Version}) })
++-	r.GET("/api/version", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"version": version.Version}) })
+++	versionHandler := func(c *gin.Context) {
+++		setModelStoreLockHeader(c)
+++		c.JSON(http.StatusOK, gin.H{"version": version.Version})
+++	}
+++	r.HEAD("/api/version", versionHandler)
+++	r.GET("/api/version", versionHandler)
++ 	r.GET("/api/status", s.StatusHandler)
++ 	// Codex uses this existing Ollama listener for both native and Ollama
++ 	// models. The proxy selects the upstream per request.
++ 	r.Any(proxy.CodexDesktopPathPrefix+"/*path", gin.WrapH(codexDesktopProxy))
++ 
++ 	// Local model cache management (new implementation is at end of function)
++-	r.POST("/api/pull", s.PullHandler)
++-	r.POST("/api/push", s.PushHandler)
+++	r.POST("/api/pull", storeLock, s.PullHandler)
+++	r.POST("/api/push", storeLock, s.PushHandler)
++ 	r.HEAD("/api/tags", s.ListHandler)
++ 	r.GET("/api/tags", s.ListHandler)
++ 	r.POST("/api/show", s.ShowHandler)
++-	r.DELETE("/api/delete", s.DeleteHandler)
+++	r.DELETE("/api/delete", storeLock, s.DeleteHandler)
++ 
++ 	r.POST("/api/me", s.WhoamiHandler)
++ 	r.GET("/api/balance", s.BalanceHandler)
++@@ -2424,10 +2429,10 @@
++ 	r.DELETE("/api/user/keys/:encodedKey", s.SignoutHandler)
++ 
++ 	// Create
++-	r.POST("/api/create", s.CreateHandler)
++-	r.POST("/api/blobs/:digest", s.CreateBlobHandler)
+++	r.POST("/api/create", storeLock, s.CreateHandler)
+++	r.POST("/api/blobs/:digest", storeLock, s.CreateBlobHandler)
++ 	r.HEAD("/api/blobs/:digest", s.HeadBlobHandler)
++-	r.POST("/api/copy", s.CopyHandler)
+++	r.POST("/api/copy", storeLock, s.CopyHandler)
++ 	r.POST("/api/experimental/web_search", s.WebSearchExperimentalHandler)
++ 	r.POST("/api/experimental/web_fetch", s.WebFetchExperimentalHandler)
++ 	r.GET("/api/experimental/model-recommendations", s.ModelRecommendationsExperimentalHandler)
++@@ -2482,37 +2487,8 @@ func Serve(ln net.Listener) error {
++ 	cloudDisabled, _ := internalcloud.Status()
++ 	slog.Info(fmt.Sprintf("Ollama cloud disabled: %t", cloudDisabled))
++ 
++-	blobsDir, err := manifest.BlobsPath("")
++-	if err != nil {
++-		return err
++-	}
+ -	if err := llm.PruneSplitModelDirs(blobsDir, time.Now().Add(-layerPruneGracePeriod)); err != nil {
+ -		return err
+ -	}
+ -	if err := fixBlobs(blobsDir); err != nil {
+ -		return err
+ -	}
++-
+ -	if !envconfig.NoPrune() {
+ -		if _, err := manifest.Manifests(false); err != nil {
+ -			slog.Warn("corrupt manifests detected, skipping prune operation.  Re-pull or delete to clear", "error", err)
+@@ -41,247 +361,17 @@
+ -				if err != nil {
+ -					return err
+ -				}
++-
+ -				if err := manifest.PruneDirectory(manifestsPath); err != nil && !os.IsNotExist(err) {
+ -					return err
+ -				}
+ -			}
+ -		}
+ -	}
+-+	if err := withModelStoreMutationLock(context.Background(), func() error {
+-+		if err := llm.PruneSplitModelDirs(blobsDir, time.Now().Add(-layerPruneGracePeriod)); err != nil {
+-+			return err
+-+		}
+-+		if err := fixBlobs(blobsDir); err != nil {
+-+			return err
+-+		}
+-+		if !envconfig.NoPrune() {
+-+			if _, err := manifest.Manifests(false); err != nil {
+-+				slog.Warn("corrupt manifests detected, skipping prune operation.  Re-pull or delete to clear", "error", err)
+-+			} else {
+-+				// clean up unused layers and manifests
+-+				if err := PruneLayers(); err != nil {
+-+					return err
+-+				}
+-+				for _, rootFn := range []func() (string, error){manifest.Path, manifest.V2Path} {
+-+					manifestsPath, err := rootFn()
+-+					if err != nil {
+-+						return err
+-+					}
+-+					if err := manifest.PruneDirectory(manifestsPath); err != nil && !os.IsNotExist(err) {
+-+						return err
+-+					}
+-+				}
+-+			}
+-+		}
+-+		return nil
+-+	}); err != nil {
+++	if err := prepareModelStore(); err != nil {
+ +		return err
+ +	}
+  
+  	s := &Server{
+---- /dev/null
+-+++ b/server/model_store_mutation_lock_linux.go
+-@@ -0,0 +1,84 @@
+-+//go:build linux
+-+
+-+package server
+-+
+-+import (
+-+	"context"
+-+	"errors"
+-+	"fmt"
+-+	"net/http"
+-+	"os"
+-+	"path/filepath"
+-+	"syscall"
+-+	"time"
+-+
+-+	"github.com/gin-gonic/gin"
+-+	"github.com/ollama/ollama/manifest"
+-+)
+-+
+-+const modelStoreMutationLockName = ".romy-model-store.lock"
+-+
+-+func withModelStoreMutationLock(ctx context.Context, operation func() error) error {
+-+	blobsDir, err := manifest.BlobsPath("")
+-+	if err != nil {
+-+		return fmt.Errorf("resolve Ollama model-store path: %w", err)
+-+	}
+-+	return withModelStoreMutationLockAt(ctx, filepath.Dir(blobsDir), operation)
+-+}
+-+
+-+// withModelStoreMutationLockAt is kept separate so cross-process lock waiting
+-+// and cancellation can be tested against an isolated temporary store.
+-+func withModelStoreMutationLockAt(ctx context.Context, storeDir string, operation func() error) error {
+-+	lockFile, err := os.OpenFile(filepath.Join(storeDir, modelStoreMutationLockName), os.O_CREATE|os.O_RDWR, 0o660)
+-+	if err != nil {
+-+		return fmt.Errorf("open shared model-store lock: %w", err)
+-+	}
+-+	defer lockFile.Close()
+-+
+-+	ticker := time.NewTicker(50 * time.Millisecond)
+-+	defer ticker.Stop()
+-+	for {
+-+		err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+-+		if err == nil {
+-+			break
+-+		}
+-+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+-+			return fmt.Errorf("acquire shared model-store lock: %w", err)
+-+		}
+-+		select {
+-+		case <-ctx.Done():
+-+			return ctx.Err()
+-+		case <-ticker.C:
+-+		}
+-+	}
+-+	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+-+	return operation()
+-+}
+-+
+-+func modelStoreMutationLockMiddleware() gin.HandlerFunc {
+-+	return func(c *gin.Context) {
+-+		c.Header("X-Romy-Model-Store-Lock", "flock-v1")
+-+		if !isModelStoreMutation(c.Request.Method, c.Request.URL.Path) {
+-+			c.Next()
+-+			return
+-+		}
+-+		if err := withModelStoreMutationLock(c.Request.Context(), func() error {
+-+			c.Next()
+-+			return nil
+-+		}); err != nil {
+-+			if !c.Writer.Written() {
+-+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "shared model-store lock unavailable", "detail": err.Error()})
+-+			}
+-+		}
+-+	}
+-+}
+-+
+-+func isModelStoreMutation(method, path string) bool {
+-+	if method == http.MethodDelete && path == "/api/delete" {
+-+		return true
+-+	}
+-+	if method != http.MethodPost {
+-+		return false
+-+	}
+-+	return path == "/api/pull" || path == "/api/create" || path == "/api/copy" || (len(path) >= len("/api/blobs/") && path[:len("/api/blobs/")] == "/api/blobs/")
+-+}
+---- /dev/null
+-+++ b/server/model_store_mutation_lock_other.go
+-@@ -0,0 +1,42 @@
+-+//go:build !linux
+-+
+-+package server
+-+
+-+import (
+-+	"context"
+-+	"net/http"
+-+	"sync"
+-+
+-+	"github.com/gin-gonic/gin"
+-+)
+-+
+-+var modelStoreMutationMu sync.Mutex
+-+
+-+func withModelStoreMutationLock(_ context.Context, operation func() error) error {
+-+	modelStoreMutationMu.Lock()
+-+	defer modelStoreMutationMu.Unlock()
+-+	return operation()
+-+}
+-+
+-+func modelStoreMutationLockMiddleware() gin.HandlerFunc {
+-+	return func(c *gin.Context) {
+-+		if !isModelStoreMutation(c.Request.Method, c.Request.URL.Path) {
+-+			c.Next()
+-+			return
+-+		}
+-+		_ = withModelStoreMutationLock(c.Request.Context(), func() error {
+-+			c.Next()
+-+			return nil
+-+		})
+-+	}
+-+}
+-+
+-+func isModelStoreMutation(method, path string) bool {
+-+	if method == http.MethodDelete && path == "/api/delete" {
+-+		return true
+-+	}
+-+	if method != http.MethodPost {
+-+		return false
+-+	}
+-+	return path == "/api/pull" || path == "/api/create" || path == "/api/copy" || (len(path) >= len("/api/blobs/") && path[:len("/api/blobs/")] == "/api/blobs/")
+-+}
+---- /dev/null
+-+++ b/server/model_store_mutation_lock_test.go
+-@@ -0,0 +1,71 @@
+-+//go:build linux
+-+
+-+package server
+-+
+-+import (
+-+	"context"
+-+	"errors"
+-+	"net/http"
+-+	"testing"
+-+	"time"
+-+)
+-+
+-+func TestIsModelStoreMutation(t *testing.T) {
+-+	tests := []struct {
+-+		method string
+-+		path   string
+-+		want   bool
+-+	}{
+-+		{http.MethodPost, "/api/pull", true},
+-+		{http.MethodPost, "/api/create", true},
+-+		{http.MethodPost, "/api/blobs/sha256:abc", true},
+-+		{http.MethodPost, "/api/copy", true},
+-+		{http.MethodDelete, "/api/delete", true},
+-+		{http.MethodGet, "/api/tags", false},
+-+		{http.MethodGet, "/api/ps", false},
+-+		{http.MethodPost, "/api/chat", false},
+-+		{http.MethodPost, "/api/push", false},
+-+	}
+-+	for _, test := range tests {
+-+		if got := isModelStoreMutation(test.method, test.path); got != test.want {
+-+			t.Errorf("isModelStoreMutation(%q, %q) = %t, want %t", test.method, test.path, got, test.want)
+-+		}
+-+	}
+-+}
+-+
+-+func TestModelStoreMutationLockSerializesAndHonorsCancellation(t *testing.T) {
+-+	store := t.TempDir()
+-+	firstEntered := make(chan struct{})
+-+	releaseFirst := make(chan struct{})
+-+	firstDone := make(chan error, 1)
+-+	go func() {
+-+		firstDone <- withModelStoreMutationLockAt(context.Background(), store, func() error {
+-+			close(firstEntered)
+-+			<-releaseFirst
+-+			return nil
+-+		})
+-+	}()
+-+	<-firstEntered
+-+
+-+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+-+	defer cancel()
+-+	enteredSecond := false
+-+	err := withModelStoreMutationLockAt(ctx, store, func() error {
+-+		enteredSecond = true
+-+		return nil
+-+	})
+-+	if !errors.Is(err, context.DeadlineExceeded) {
+-+		t.Fatalf("second writer should time out waiting for the first lock, got %v", err)
+-+	}
+-+	if enteredSecond {
+-+		t.Fatal("second writer entered while the first writer held the lock")
+-+	}
+-+
+-+	close(releaseFirst)
+-+	if err := <-firstDone; err != nil {
+-+		t.Fatal(err)
+-+	}
+-+	if err := withModelStoreMutationLockAt(context.Background(), store, func() error { return nil }); err != nil {
+-+		t.Fatalf("lock was not released: %v", err)
+-+	}
+-+}
++-- 
++2.0.0

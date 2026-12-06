@@ -1,0 +1,61 @@
+--- a/internal/app/model_store_discovery.go
++++ b/internal/app/model_store_discovery.go
+@@ -201,10 +201,12 @@
+ 		return "unavailable", "", fmt.Errorf("Ollama version endpoint returned %s", response.Status)
+ 	}
+ 	if value := strings.TrimSpace(response.Header.Get("X-Romy-Model-Store-Lock")); value != "" {
+-		if value == "flock-v1" {
++		switch value {
++		case "flock-v1", "flock-directory-v1":
+ 			return "verified", value, nil
+-		}
+-		return "unknown-version", value, nil
++		default:
++			return "unknown-version", value, nil
++		}
+ 	}
+ 	return "not-detected", "", nil
+ }
+--- a/internal/app/model_store_discovery_test.go
++++ b/internal/app/model_store_discovery_test.go
+@@ -112,21 +112,25 @@
+ }
+ 
+ func TestInspectOllamaProviderLockDetectsVersionedMarker(t *testing.T) {
+-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		if r.URL.Path != "/api/version" {
+-			t.Errorf("unexpected discovery path %q", r.URL.Path)
+-		}
+-		w.Header().Set("X-Romy-Model-Store-Lock", "flock-v1")
+-		w.WriteHeader(http.StatusOK)
+-		_, _ = w.Write([]byte(`{"version":"0.40.18"}`))
+-	}))
+-	defer server.Close()
+-	status, version, err := inspectOllamaProviderLock(context.Background(), server.URL)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	if status != "verified" || version != "flock-v1" {
+-		t.Fatalf("unexpected provider lock result: status=%q version=%q", status, version)
++	for _, marker := range []string{"flock-v1", "flock-directory-v1"} {
++		t.Run(marker, func(t *testing.T) {
++			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if r.URL.Path != "/api/version" {
++					t.Errorf("unexpected discovery path %q", r.URL.Path)
++				}
++				w.Header().Set("X-Romy-Model-Store-Lock", marker)
++				w.WriteHeader(http.StatusOK)
++				_, _ = w.Write([]byte(`{"version":"0.40.18"}`))
++			}))
++			defer server.Close()
++			status, version, err := inspectOllamaProviderLock(context.Background(), server.URL)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if status != "verified" || version != marker {
++				t.Fatalf("unexpected provider lock result: status=%q version=%q", status, version)
++			}
++		})
+ 	}
+ }
+ 

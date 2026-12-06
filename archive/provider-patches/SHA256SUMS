@@ -1,0 +1,7 @@
+9e7b2db4b107a672cf0e81f3807bab6d8cd08a38eab41c827a14a1cabee65547  100-romy-modelstore-lock-gentoo-context-fix-v2.patch
+1a0fdba63e07f4004117dab86b64de3327307bd100cd63801da9e2d52377b394  100-romy-modelstore-lock-gentoo-context-fix.patch
+9e7b2db4b107a672cf0e81f3807bab6d8cd08a38eab41c827a14a1cabee65547  100-romy-modelstore-lock.patch
+18cc06946cc300ae8296dbbea24b0b6513a236889979fa5de55454a46e165e39  allen-ollama-0.40.18-ebuild-integration.patch
+67b5c518fb60f96cc26a41b642ce303bb9aaf14b915bc8b2c19ed112838a481e  romy-migration-directory-inode-lock.patch
+1faa20f1e1beea2794197f095d45e4cb6cb68716d208962a4ab55cf0a6593648  romy-provider-lock-marker-compat.patch
+3234247a23561c5f7aa44fd983053383d0626c567f3cdc8ec366e6f4e1ba7abf  romy-v12.5-ollama-lock-validation-docs.patch

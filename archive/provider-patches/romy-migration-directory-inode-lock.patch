@@ -1,0 +1,137 @@
+--- a/internal/storage/ollama_migrate.go
++++ b/internal/storage/ollama_migrate.go
+@@ -54,7 +54,7 @@
+ 	if err := ensureNoOllamaProcessUsing(ctx, srcRoot, dstRoot); err != nil {
+ 		return OllamaMigrationResult{}, err
+ 	}
+-	release, err := acquireStoreLocks(ctx, dstRoot, ownerUID, ownerGID)
++	release, err := acquireStoreLocks(ctx, dstRoot)
+ 	if err != nil {
+ 		return OllamaMigrationResult{}, err
+ 	}
+@@ -388,35 +388,34 @@
+ 	}
+ }
+ 
+-func acquireStoreLocks(ctx context.Context, destination string, uid, gid int) (func(), error) {
+-	// Lock only the destination: the source must remain byte-for-byte and
+-	// metadata-for-metadata untouched, including no lock-file creation.
++func acquireStoreLocks(ctx context.Context, destination string) (func(), error) {
++	// Lock the destination directory inode itself, matching the Gentoo Ollama
++	// provider patch. This lets migration and provider API mutations coordinate
++	// through the same kernel flock without creating or changing a lock file.
+ 	files := make([]*os.File, 0, 1)
+ 	for _, path := range []string{destination} {
+-		lockPath := filepath.Join(path, ".romy-model-store.lock")
+-		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o660)
++		dir, err := os.Open(path)
+ 		if err != nil {
+ 			closeLocks(files)
+-			return nil, fmt.Errorf("open store lock %s: %w", lockPath, err)
+-		}
+-		if uid >= 0 && gid >= 0 {
+-			if err := file.Chown(uid, gid); err != nil {
+-				_ = file.Close()
+-				closeLocks(files)
+-				return nil, err
+-			}
+-		}
+-		if err := file.Chmod(0o660); err != nil {
+-			_ = file.Close()
++			return nil, fmt.Errorf("open model-store directory %s for locking: %w", path, err)
++		}
++		info, err := dir.Stat()
++		if err != nil {
++			_ = dir.Close()
++			closeLocks(files)
++			return nil, fmt.Errorf("stat model-store directory %s for locking: %w", path, err)
++		}
++		if !info.IsDir() {
++			_ = dir.Close()
++			closeLocks(files)
++			return nil, fmt.Errorf("model-store lock path %s is not a directory", path)
++		}
++		if err := flockContext(ctx, dir); err != nil {
++			_ = dir.Close()
+ 			closeLocks(files)
+ 			return nil, err
+ 		}
+-		if err := flockContext(ctx, file); err != nil {
+-			_ = file.Close()
+-			closeLocks(files)
+-			return nil, err
+-		}
+-		files = append(files, file)
++		files = append(files, dir)
+ 	}
+ 	return func() { closeLocks(files) }, nil
+ }
+--- a/internal/storage/ollama_migrate_test.go
++++ b/internal/storage/ollama_migrate_test.go
+@@ -136,11 +136,10 @@
+ 	if got, err := os.ReadFile(sourceBlob); err != nil || string(got) != string(blobBefore) {
+ 		t.Fatalf("source blob changed: err=%v", err)
+ 	}
+-	if _, err := os.Stat(filepath.Join(source, ".romy-model-store.lock")); !os.IsNotExist(err) {
+-		t.Fatalf("migration created a lock file in source store: %v", err)
+-	}
+-	if _, err := os.Stat(filepath.Join(destination, ".romy-model-store.lock")); err != nil {
+-		t.Fatalf("destination provider lock not created: %v", err)
++	for _, store := range []string{source, destination} {
++		if _, err := os.Stat(filepath.Join(store, ".romy-model-store.lock")); !os.IsNotExist(err) {
++			t.Fatalf("migration unexpectedly created a lock file in %s: %v", store, err)
++		}
+ 	}
+ }
+ 
+--- a/internal/storage/ollama_migrate_lock_linux_test.go
++++ b/internal/storage/ollama_migrate_lock_linux_test.go
+@@ -0,0 +1,48 @@
++//go:build linux
++
++package storage
++
++import (
++	"context"
++	"errors"
++	"os"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// The Ollama provider patch flock-locks an open file descriptor for the
++// model-store directory. The migration utility must use that same inode lock
++// so a migration cannot race a provider API mutation.
++func TestMigrationStoreLockCoordinatesWithProviderDirectoryLock(t *testing.T) {
++	store := t.TempDir()
++	providerDir, err := os.Open(store)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer providerDir.Close()
++
++	if err := syscall.Flock(int(providerDir.Fd()), syscall.LOCK_EX); err != nil {
++		t.Fatal(err)
++	}
++	defer syscall.Flock(int(providerDir.Fd()), syscall.LOCK_UN)
++
++	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
++	defer cancel()
++	if release, err := acquireStoreLocks(ctx, store); !errors.Is(err, context.DeadlineExceeded) {
++		if err == nil {
++			release()
++		}
++		t.Fatalf("migration lock should wait for provider directory lock and time out, got %v", err)
++	}
++
++	if err := syscall.Flock(int(providerDir.Fd()), syscall.LOCK_UN); err != nil {
++		t.Fatal(err)
++	}
++
++	release, err := acquireStoreLocks(context.Background(), store)
++	if err != nil {
++		t.Fatalf("migration lock should acquire after provider releases directory lock: %v", err)
++	}
++	release()
++}
