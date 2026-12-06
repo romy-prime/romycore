@@ -50,3 +50,16 @@ Then inspect the files for credentials, access tokens, private URLs, passwords, 
 
 Record capture date, Gentoo profile, Portage version, and the relevant system/compiler identity in a separate target note after the files have been reviewed. Do not guess or fill those values from another machine.
 
+
+
+## Current status: development/test only
+
+This target is currently an experimental development configuration. It records the settings being used while Romy and its Gentoo packages are under active development.
+
+- No package-signing keys or package-signing workflow are configured for this target at this stage.
+- Builds produced in this phase are test artifacts. They are not release packages, trusted binary packages, or a declaration of a supported/normal installation.
+- Do not treat the current machine configuration or successful local builds as the final reproducibility baseline.
+- The intended validation gate is a complete build/install test in a clean Gentoo Stage 3 chroot, using the repository ebuilds and the required target configuration.
+- Once the full Stage 3 build has been completed and reviewed, the owner will commit the finalized target configuration and associated changes as a coherent validated change set.
+
+Until that gate is passed, preserve observations and working settings as development evidence, but clearly label them experimental. Do not add signing infrastructure or claim release/package trust as part of this target snapshot.
