@@ -1,0 +1,118 @@
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+EAPI=8
+
+inherit cmake git-r3 go-module systemd tmpfiles
+
+DESCRIPTION="Romy unified AI application core, CLI, embedded Romy-Face UI and Qt 6 Manager"
+HOMEPAGE="https://github.com/romy-prime/romy"
+
+EGIT_REPO_URI="https://github.com/romy-prime/romy.git"
+EGIT_BRANCH="main"
+
+LICENSE="MIT"
+SLOT="0"
+KEYWORDS=""
+
+IUSE="+gui +systemd test"
+RESTRICT="!test? ( test )"
+
+RDEPEND="
+	gui? (
+		>=dev-qt/qtbase-6.4:6[gui,network,widgets]
+	)
+	systemd? (
+		sys-apps/systemd
+	)
+"
+DEPEND="
+	${RDEPEND}
+	gui? (
+		test? (
+			>=dev-qt/qtbase-6.4:6[test]
+		)
+	)
+"
+BDEPEND="
+	>=dev-lang/go-1.23
+	gui? (
+		>=dev-build/cmake-3.21
+	)
+"
+
+CMAKE_USE_DIR="${S}/manager"
+
+src_prepare() {
+	if use gui; then
+		cmake_src_prepare
+	else
+		default
+	fi
+}
+
+src_configure() {
+	if use gui; then
+		local mycmakeargs=(
+			-DROMY_MANAGER_BUILD_TESTS=$(usex test)
+		)
+		cmake_src_configure
+	fi
+}
+
+src_compile() {
+	# Go Core embeds web/ (Romy-Face) directly via go:embed and uses stdlib only.
+	ego build -trimpath -o "${T}/romy-core" ./cmd/romy
+	ego build -trimpath -o "${T}/romyctl" ./cmd/romyctl
+	ego build -trimpath -o "${T}/romy-store-migrate" ./cmd/romy-store-migrate
+
+	if use gui; then
+		cmake_src_compile
+	fi
+}
+
+src_test() {
+	ego test ./...
+
+	if use gui; then
+		cmake_src_test
+	fi
+}
+
+src_install() {
+	dobin "${T}/romy-core"
+	dobin "${T}/romyctl"
+	dobin "${T}/romy-store-migrate"
+
+	if use gui; then
+		cmake_src_install
+	fi
+
+	if use systemd; then
+		systemd_dounit packaging/systemd/romy.service
+
+		insinto /usr/lib/sysusers.d
+		doins packaging/systemd/sysusers.d/romycore.conf
+
+		newtmpfiles packaging/systemd/tmpfiles.d/romycore.conf romycore.conf
+	fi
+
+	dodoc README.md api/openapi.yaml
+	dodoc -r docs
+}
+
+pkg_postinst() {
+	if use systemd; then
+		tmpfiles_process romycore.conf
+	fi
+
+	einfo "Romy Core installs /usr/bin/romy-core (with embedded Romy-Face UI),"
+	einfo "/usr/bin/romyctl, and /usr/bin/romy-store-migrate."
+	if use gui; then
+		einfo "RomyCore native interface installed at /usr/bin/romy-manager."
+	fi
+	einfo "Default loopback listener: http://127.0.0.1:8092/ (Romy-Face at / and API at /api/v1)."
+	if use systemd; then
+		einfo "Review /usr/share/doc/${PF}/docs/systemd-installation.md before enabling romy.service."
+	fi
+}

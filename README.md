@@ -14,6 +14,11 @@ emaint sync -r romycore
 
 The standard `eselect repository` module manages `/etc/portage/repos.conf`; Romy does not provide a separate repository-management selector.
 
+## Romy application packages
+
+- `sci-ml/romy` (`9999` live ebuild) fetches the authoritative Romy source from `https://github.com/romy-prime/romy.git` (`main`) via `git-r3` and builds `romy-core` (with embedded Romy-Face browser UI), `romyctl`, `romy-store-migrate`, optional `romy-manager` (`USE=gui`), and optional systemd unit/sysusers/tmpfiles (`USE=systemd`).
+- `sci-ml/romy-meta` (`9999` live meta package) pulls in `sci-ml/romy` and optional provider virtuals (such as `virtual/ollama` under `USE=ollama`).
+
 ## Custom provider packages
 
 - `sci-ml/romy-ggml` is the Romy-maintained GGML provider. Its upstream project, checkout, source URLs, distfiles, patch filenames, and installed `libggml*` naming remain `ggml`. The `9999` live ebuild is intentionally retained as the current upstream checkout.

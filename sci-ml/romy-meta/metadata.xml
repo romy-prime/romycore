@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>61132129+andiallen1979@users.noreply.github.com</email>
+		<name>andiallen1979</name>
+	</maintainer>
+	<use>
+		<flag name="gui">Enable the native C++/Qt 6 Romy Manager interface in sci-ml/romy</flag>
+		<flag name="ollama">Pull in virtual/ollama (sci-ml/romy-ollama or sci-ml/ollama)</flag>
+		<flag name="systemd">Enable systemd unit and service identity files in sci-ml/romy</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">romy-prime/romy</remote-id>
+	</upstream>
+</pkgmetadata>
