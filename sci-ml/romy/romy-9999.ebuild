@@ -43,6 +43,10 @@ BDEPEND="
 
 CMAKE_USE_DIR="${S}/manager"
 
+src_unpack() {
+	git-r3_src_unpack
+}
+
 src_prepare() {
 	if use gui; then
 		cmake_src_prepare
