@@ -70,6 +70,7 @@ src_compile() {
 	ego build -trimpath -o "${T}/romy-core" ./cmd/romy
 	ego build -trimpath -o "${T}/romyctl" ./cmd/romyctl
 	ego build -trimpath -o "${T}/romy-store-migrate" ./cmd/romy-store-migrate
+	ego build -trimpath -o "${T}/romy-provision" ./cmd/romy-provision
 
 	if use gui; then
 		cmake_src_compile
@@ -88,6 +89,10 @@ src_install() {
 	dobin "${T}/romy-core"
 	dobin "${T}/romyctl"
 	dobin "${T}/romy-store-migrate"
+	dobin "${T}/romy-provision"
+
+	insinto /usr/share/polkit-1/actions
+	doins packaging/polkit/org.romyprime.provision.policy
 
 	if use gui; then
 		cmake_src_install
