@@ -3,7 +3,7 @@
 
 EAPI=8
 
-inherit cmake git-r3 go-module systemd tmpfiles
+inherit cmake git-r3 go-module systemd tmpfiles xdg
 
 DESCRIPTION="Romy unified AI application core, CLI, embedded Romy-Face UI and Qt 6 Manager"
 HOMEPAGE="https://github.com/romy-prime/romy"
@@ -19,6 +19,7 @@ IUSE="+gui +systemd test"
 RESTRICT="!test? ( test )"
 
 RDEPEND="
+	dev-db/sqlite:3
 	gui? (
 		>=dev-qt/qtbase-6.4:6[gui,network,widgets]
 	)
@@ -106,6 +107,8 @@ src_install() {
 }
 
 pkg_postinst() {
+	xdg_pkg_postinst
+
 	if use systemd; then
 		tmpfiles_process romycore.conf
 	fi
