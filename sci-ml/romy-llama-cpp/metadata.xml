@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>61132129+andiallen1979@users.noreply.github.com</email>
+		<name>andiallen1979</name>
+	</maintainer>
+	<use>
+		<flag name="flexiblas">Use sci-libs/flexiblas as the BLAS provider when USE=blas is enabled</flag>
+		<flag name="rocm">Enable AMD ROCm/HIP GPU acceleration backend</flag>
+		<flag name="rpc">Enable GGML RPC backend for distributed/remote worker offloading</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">ggml-org/llama.cpp</remote-id>
+	</upstream>
+</pkgmetadata>

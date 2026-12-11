@@ -10,10 +10,13 @@ LICENSE="metapackage"
 SLOT="0"
 KEYWORDS=""
 
-IUSE="+gui +ollama +systemd"
+IUSE="+gui llama-cpp +ollama +systemd"
 
 RDEPEND="
 	~sci-ml/romy-${PV}[gui?,systemd?]
+	llama-cpp? (
+		sci-ml/romy-llama-cpp
+	)
 	ollama? (
 		virtual/ollama
 	)

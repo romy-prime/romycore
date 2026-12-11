@@ -17,13 +17,14 @@ The standard `eselect repository` module manages `/etc/portage/repos.conf`; Romy
 ## Romy application packages
 
 - `sci-ml/romy` (`9999` live ebuild) fetches the authoritative Romy source from `https://github.com/romy-prime/romy.git` (`main`) via `git-r3` and builds `romy-core` (with embedded Romy-Face browser UI), `romyctl`, `romy-store-migrate`, optional `romy-manager` (`USE=gui`), and optional systemd unit/sysusers/tmpfiles (`USE=systemd`).
-- `sci-ml/romy-meta` (`9999` live meta package) pulls in `sci-ml/romy` and optional provider virtuals (such as `virtual/ollama` under `USE=ollama`).
+- `sci-ml/romy-meta` (`9999` live meta package) pulls in `sci-ml/romy` and optional provider packages (`virtual/ollama` under `USE=ollama`, `sci-ml/romy-llama-cpp` under `USE=llama-cpp`).
 
 ## Custom provider packages
 
 - `sci-ml/romy-ggml` is the Romy-maintained GGML provider. Its upstream project, checkout, source URLs, distfiles, patch filenames, and installed `libggml*` naming remain `ggml`. The `9999` live ebuild is intentionally retained as the current upstream checkout.
+- `sci-ml/romy-llama-cpp` is the Romy-maintained `llama.cpp` provider (`llama-server`, `llama-cli`) built with dynamically loadable GGML backends (`GGML_BACKEND_DL=ON`) isolated under `/usr/$(get_libdir)/llama.cpp` so it coexists cleanly alongside `sci-ml/ggml` and `sci-ml/romy-ggml`.
 - `sci-ml/romy-ollama` is the Romy-maintained Ollama provider. Its upstream project, source URLs, distfiles, executable (`/usr/bin/ollama`), init/systemd service names, and runtime identity remain `ollama`.
-- `virtual/ggml` maps GGML provider choices to their ABI subslots and forwards backend/CPU USE flags. `virtual/ollama` expresses the interchangeable Ollama package providers. Romy consumers should depend on these virtual contracts where provider substitution is intended.
+- `virtual/ggml` and `virtual/ollama` express interchangeable provider contracts where official Gentoo packages exist. Romy consumers should depend on these virtual contracts where provider substitution is intended.
 
 The custom provider packages block installation alongside their upstream package when installed files would collide. The virtual packages use modern dependency alternatives; no legacy `PROVIDE` mechanism is used.
 
