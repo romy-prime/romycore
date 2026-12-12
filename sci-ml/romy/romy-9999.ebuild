@@ -15,11 +15,18 @@ LICENSE="MIT"
 SLOT="0"
 KEYWORDS=""
 
-IUSE="+gui +systemd test"
+IUSE="+cinema +gui +systemd test"
 RESTRICT="!test? ( test )"
 
 RDEPEND="
 	dev-db/sqlite:3
+	cinema? (
+		app-accessibility/espeak-ng
+		media-libs/rubberband
+		media-sound/sox
+		media-video/ffmpeg
+		net-misc/yt-dlp
+	)
 	gui? (
 		>=dev-qt/qtbase-6.4:6[gui,network,widgets]
 	)
@@ -69,6 +76,7 @@ src_compile() {
 	# Go Core embeds web/ (Romy-Face) directly via go:embed and uses stdlib only.
 	ego build -trimpath -o "${T}/romy-core" ./cmd/romy
 	ego build -trimpath -o "${T}/romyctl" ./cmd/romyctl
+	ego build -trimpath -o "${T}/romy-live-dub" ./cmd/romy-live-dub
 	ego build -trimpath -o "${T}/romy-store-migrate" ./cmd/romy-store-migrate
 	ego build -trimpath -o "${T}/romy-provision" ./cmd/romy-provision
 
@@ -88,6 +96,7 @@ src_test() {
 src_install() {
 	dobin "${T}/romy-core"
 	dobin "${T}/romyctl"
+	dobin "${T}/romy-live-dub"
 	dobin "${T}/romy-store-migrate"
 	dobin "${T}/romy-provision"
 

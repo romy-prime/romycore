@@ -6,6 +6,7 @@
 		<name>andiallen1979</name>
 	</maintainer>
 	<use>
+		<flag name="cinema">Install host media &amp; audio DSP tools (ffmpeg, yt-dlp, espeak-ng, rubberband, sox) for Live Dub &amp; Buffered Cinema</flag>
 		<flag name="gui">Build and install the native C++/Qt 6 Romy Manager interface</flag>
 		<flag name="systemd">Install the romy.service unit, sysusers.d and tmpfiles.d definitions</flag>
 	</use>
