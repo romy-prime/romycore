@@ -79,6 +79,7 @@ src_compile() {
 	ego build -trimpath -o "${T}/romy-live-dub" ./cmd/romy-live-dub
 	ego build -trimpath -o "${T}/romy-store-migrate" ./cmd/romy-store-migrate
 	ego build -trimpath -o "${T}/romy-provision" ./cmd/romy-provision
+	ego build -trimpath -o "${T}/romy-code-agent" ./cmd/romy-code-agent
 
 	if use gui; then
 		cmake_src_compile
@@ -99,6 +100,7 @@ src_install() {
 	dobin "${T}/romy-live-dub"
 	dobin "${T}/romy-store-migrate"
 	dobin "${T}/romy-provision"
+	dobin "${T}/romy-code-agent"
 
 	insinto /usr/share/polkit-1/actions
 	doins packaging/polkit/org.romyprime.provision.policy
