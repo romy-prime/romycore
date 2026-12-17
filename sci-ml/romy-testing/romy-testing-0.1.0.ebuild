@@ -17,8 +17,7 @@ LICENSE="MIT"
 SLOT="0"
 KEYWORDS="~amd64"
 
-IUSE="+cinema +gui +systemd test"
-RESTRICT="!test? ( test )"
+IUSE="+cinema +gui +systemd +test"
 
 # The testing build installs the same files as sci-ml/romy.
 RDEPEND="
@@ -77,6 +76,12 @@ src_configure() {
 }
 
 src_compile() {
+	# This is the explicit testing package: enabled tests are a hard build gate
+	# even when the user's global FEATURES=test setting is disabled.
+	if use test; then
+		ego test ./...
+	fi
+
 	ego build -trimpath -o "${T}/romy-core" ./cmd/romy
 	ego build -trimpath -o "${T}/romyctl" ./cmd/romyctl
 	ego build -trimpath -o "${T}/romy-live-dub" ./cmd/romy-live-dub
@@ -86,14 +91,9 @@ src_compile() {
 
 	if use gui; then
 		cmake_src_compile
-	fi
-}
-
-src_test() {
-	ego test ./...
-
-	if use gui; then
-		cmake_src_test
+		if use test; then
+			cmake_src_test
+		fi
 	fi
 }
 
