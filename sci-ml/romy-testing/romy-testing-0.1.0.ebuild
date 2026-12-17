@@ -9,8 +9,8 @@ DESCRIPTION="Romy unified AI application core and Qt 6 Manager (agent integratio
 HOMEPAGE="https://github.com/romy-prime/romy"
 
 EGIT_REPO_URI="https://github.com/romy-prime/romy.git"
-EGIT_BRANCH="fix/agent-research-intent-validation"
-EGIT_COMMIT="2ddc11072337d0dd659253c11f7c7a13552cea6c"
+EGIT_BRANCH="fix/research-evidence-verification"
+EGIT_COMMIT="22f28a932b54bdbee122717546f307d080f224ef"
 EGIT_MIN_CLONE_TYPE="single"
 
 LICENSE="MIT"
