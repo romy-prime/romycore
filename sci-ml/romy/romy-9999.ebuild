@@ -34,14 +34,7 @@ RDEPEND="
 		sys-apps/systemd
 	)
 "
-DEPEND="
-	${RDEPEND}
-	gui? (
-		test? (
-			>=dev-qt/qtbase-6.4:6[test]
-		)
-	)
-"
+DEPEND="${RDEPEND}"
 BDEPEND="
 	>=dev-lang/go-1.23
 	gui? (
@@ -65,8 +58,10 @@ src_prepare() {
 
 src_configure() {
 	if use gui; then
+		# The production package keeps the optional test flag independent of
+		# QtBase's test USE flag. Manager unit tests are not built here.
 		local mycmakeargs=(
-			-DROMY_MANAGER_BUILD_TESTS=$(usex test)
+			-DROMY_MANAGER_BUILD_TESTS=OFF
 		)
 		cmake_src_configure
 	fi
@@ -87,11 +82,8 @@ src_compile() {
 }
 
 src_test() {
+	# Portage runs this phase only with FEATURES=test; USE=test opts in.
 	ego test ./...
-
-	if use gui; then
-		cmake_src_test
-	fi
 }
 
 src_install() {
@@ -134,7 +126,7 @@ pkg_postinst() {
 	if use gui; then
 		einfo "RomyCore native interface installed at /usr/bin/romy-manager."
 	fi
-	einfo "Default loopback listener: http://127.0.0.1:8092/ (Romy-Face at / and API at /api/v1)."
+	einfo "Default loopback listener: http://127.0.0.1:8092/ (Romy-Face at /, API at /api/v1)."
 	if use systemd; then
 		einfo "Review /usr/share/doc/${PF}/docs/systemd-installation.md before enabling romy.service."
 	fi
