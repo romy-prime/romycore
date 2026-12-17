@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+  <maintainer type="person">
+    <email>romy-prime@users.noreply.github.com</email>
+    <name>Romy Prime</name>
+  </maintainer>
+  <longdescription>Testing build of Romy pinned to the agent research integration commit. It installs the same runtime paths as sci-ml/romy and therefore replaces that package while testing.</longdescription>
+</pkgmetadata>
