@@ -37,14 +37,7 @@ RDEPEND="
 		sys-apps/systemd
 	)
 "
-DEPEND="
-	${RDEPEND}
-	gui? (
-		test? (
-			>=dev-qt/qtbase-6.4:6[test]
-		)
-	)
-"
+DEPEND="${RDEPEND}"
 BDEPEND="
 	>=dev-lang/go-1.23
 	gui? (
@@ -69,15 +62,15 @@ src_prepare() {
 src_configure() {
 	if use gui; then
 		local mycmakeargs=(
-			-DROMY_MANAGER_BUILD_TESTS=$(usex test)
+			-DROMY_MANAGER_BUILD_TESTS=OFF
 		)
 		cmake_src_configure
 	fi
 }
 
 src_compile() {
-	# This is the explicit testing package: enabled tests are a hard build gate
-	# even when the user's global FEATURES=test setting is disabled.
+	# The dedicated testing package always runs the Go suite when test is enabled.
+	# This does not request Qt's own test USE flag or rebuild QtBase.
 	if use test; then
 		ego test ./...
 	fi
@@ -91,9 +84,6 @@ src_compile() {
 
 	if use gui; then
 		cmake_src_compile
-		if use test; then
-			cmake_src_test
-		fi
 	fi
 }
 
