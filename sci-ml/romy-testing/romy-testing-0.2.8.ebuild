@@ -10,7 +10,7 @@ HOMEPAGE="https://github.com/romy-prime/romy"
 
 EGIT_REPO_URI="https://github.com/romy-prime/romy.git"
 EGIT_BRANCH="refactor/manager-single-control-home"
-EGIT_COMMIT="f6155582ff6cb8dfe3a27f6aa65baf930675fefe"
+EGIT_COMMIT="b628f15ecc97c7b8dc9161636a3b6c00ca46ed24"
 EGIT_MIN_CLONE_TYPE="single"
 
 LICENSE="MIT"
