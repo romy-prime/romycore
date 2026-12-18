@@ -10,7 +10,7 @@ HOMEPAGE="https://github.com/romy-prime/romy"
 
 EGIT_REPO_URI="https://github.com/romy-prime/romy.git"
 EGIT_BRANCH="refactor/face-manager-unified-workflow"
-EGIT_COMMIT="ca47953fff8b04d109cec8aaa7c58f04c2e468fe"
+EGIT_COMMIT="6b5024ba1c5d394448f73b605f9554fff03640f2"
 EGIT_MIN_CLONE_TYPE="single"
 
 LICENSE="MIT"
